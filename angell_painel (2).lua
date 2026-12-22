@@ -1,7 +1,7 @@
 -- ===================== LOG DE EXECUÇÃO (WEBHOOK DO DISCORD) =====================
 -- cole a URL do seu webhook entre as aspas; vazio = desligado
 -- manda só: usuário, ID, jogo, executor e o resultado (entrou / barrado). Não coleta IP nem HWID.
-local LOG_WEBHOOK=""
+local LOG_WEBHOOK="https://discord.com/api/webhooks/1583696152002429008/Fz8K0k3JuuqyQZ8hzma6dylHslKSaGF8zXnAzPQGXEth70XwBLEj2gEaMdlZZrc6uOvY"
 local function angellLog(status)
 	if LOG_WEBHOOK=="" then return end
 	task.spawn(function()
