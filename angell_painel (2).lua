@@ -39,7 +39,7 @@ end
 -- ===================== WHITELIST =====================
 -- só esses usuários (nome de usuário do Roblox, sem diferenciar maiúsculas) conseguem rodar o painel
 do
-	local WHITELIST={"pcxzsv","0512yago11","pexe_frit0nhewzadinh","floparrumaticu","salvacururu"}
+	local WHITELIST={"pcxzsv","0512yago11","pexe_frit0nhewzadinh","floparrumaticu","salva_cururu"}
 	local Players=game:GetService("Players")
 	local me=Players.LocalPlayer
 	if not me then
