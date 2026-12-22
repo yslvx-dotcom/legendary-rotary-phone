@@ -3172,6 +3172,7 @@ local allCursors={
 }
 local DefaultImages={"rbxasset://textures/MouseLockedCursor.png","rbxasset://textures/MouseLockedCursor@2x.png"}
 local cursorSize,currentCursor=32,nil
+local normalSize,miraSize,isMira,pickTicket=32,miraApi.State.Size,false,0 -- as miras têm borda transparente, por isso o tamanho é separado
 local found={} -- objeto -> aparência original
 local function isLock(v)
 	if not (v:IsA("ImageLabel") or v:IsA("ImageButton")) or v:IsDescendantOf(screenGui) then return false end
@@ -3198,6 +3199,7 @@ local function remember(v)
 	end)
 end
 local function restore()
+	pickTicket=pickTicket+1
 	currentCursor=nil
 	for v,old in pairs(found) do
 		for k,value in pairs(old) do pcall(function() v[k]=value end) end
@@ -3227,20 +3229,46 @@ local minus=button(sizeRow,{Size=UDim2.fromOffset(34,30),Text="-"})
 local sizeText=label({Size=UDim2.fromOffset(90,30),Position=UDim2.fromOffset(36,0),Text="tam. 32",TextSize=13,Parent=sizeRow})
 local plus=button(sizeRow,{Size=UDim2.fromOffset(34,30),Position=UDim2.fromOffset(128,0),Text="+"})
 local reset=button(sizeRow,{Size=UDim2.new(1,-168,1,0),Position=UDim2.fromOffset(168,0),Text="normal"})
+local function showSize() sizeText.Text="tam. "..cursorSize end
 local function resize(d)
-	cursorSize=math.clamp(cursorSize+d,0,150)
-	sizeText.Text="tam. "..cursorSize
+	cursorSize=math.clamp(cursorSize+d*(isMira and 10 or 4),0,400)
+	if isMira then miraSize=cursorSize else normalSize=cursorSize end
+	showSize()
 	apply()
 end
-minus.MouseButton1Click:Connect(function() resize(-4) end)
-plus.MouseButton1Click:Connect(function() resize(4) end)
+minus.MouseButton1Click:Connect(function() resize(-1) end)
+plus.MouseButton1Click:Connect(function() resize(1) end)
 reset.MouseButton1Click:Connect(restore)
-local grid=create("Frame",{Size=UDim2.new(1,-6,0,0),AutomaticSize=Enum.AutomaticSize.Y,Position=UDim2.fromOffset(3,40),BackgroundTransparency=1,Parent=cursorList},{create("UIGridLayout",{CellSize=UDim2.fromOffset(44,44),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder})})
-for index,data in ipairs(allCursors) do
-	local raw=string.match(data.Id,"id=(%d+)") or string.match(data.Id,"%d+")
-	local b=create("ImageButton",{LayoutOrder=index,Image="rbxthumb://type=Asset&id="..raw.."&w=150&h=150",BackgroundColor3=CARD,BackgroundTransparency=0.25,ScaleType=Enum.ScaleType.Fit,Parent=grid},{corner()})
-	b.MouseButton1Click:Connect(function() choose(data.Id) end)
+local function pick(data)
+	pickTicket=pickTicket+1
+	local mine=pickTicket
+	isMira=data.Mira==true
+	cursorSize=isMira and miraSize or normalSize
+	showSize()
+	if data.Image then choose(data.Image) return end
+	if not isMira then choose(data.Id) return end
+	task.spawn(function() -- miras são decals: converte pra imagem antes de usar
+		local ok,image=pcall(resolveTexture,data.Id,true)
+		if ok and image and mine==pickTicket and SESSION.Alive then choose(image) end
+	end)
 end
+local function section(y,title,list)
+	label({Size=UDim2.new(1,-6,0,14),Position=UDim2.fromOffset(3,y),Text=title,Font=Enum.Font.GothamBold,TextSize=10,TextColor3=INK_SOFT,TextXAlignment=Enum.TextXAlignment.Left,Parent=cursorList})
+	local grid=create("Frame",{Size=UDim2.new(1,-6,0,0),Position=UDim2.fromOffset(3,y+18),BackgroundTransparency=1,Parent=cursorList},{create("UIGridLayout",{CellSize=UDim2.fromOffset(44,44),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder})})
+	local height=math.ceil(#list/5)*50
+	grid.Size=UDim2.new(1,-6,0,height)
+	for index,data in ipairs(list) do
+		local raw=string.match(data.Id,"id=(%d+)") or string.match(data.Id,"%d+")
+		local b=create("ImageButton",{Name=data.Name,LayoutOrder=index,Image=data.Image or "rbxthumb://type=Asset&id="..raw.."&w=150&h=150",BackgroundColor3=CARD,BackgroundTransparency=0.25,ScaleType=Enum.ScaleType.Fit,Parent=grid},{corner()})
+		b.MouseButton1Click:Connect(function() pick(data) end)
+	end
+	return y+18+height+4
+end
+local miras={}
+for _,option in ipairs(miraApi.Options) do
+	table.insert(miras,{Name=option.Name,Id="rbxassetid://"..option.Id,Mira=true,Image=option.Key=="Padrao" and miraApi.DefaultImage or nil})
+end
+if SESSION.Mobile then section(40,"CURSORES",allCursors) else section(40,"MIRAS",miras) end
 end)()
 
 local adjustPage=create("Frame",{Size=UDim2.new(1,0,0,240),Position=UDim2.fromOffset(0,146),BackgroundTransparency=1,Visible=false,Parent=mainFrame})
