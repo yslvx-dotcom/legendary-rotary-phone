@@ -967,26 +967,39 @@ end
 --========================================================
 
 local xpConnections = {}
-local originalPositions = {}
+local originalPositions = {} -- objeto -> {base, movido}
+
+local function empurrarXP(alvo)
+    if originalPositions[alvo] then return end
+    local data = {base = alvo.Position}
+    originalPositions[alvo] = data
+    local function aplicar()
+        data.movido = data.base + UDim2.new(0, 0, 0, 35)
+        alvo.Position = data.movido
+    end
+    -- se o jogo recolocar no lugar, move de novo
+    table.insert(xpConnections, alvo:GetPropertyChangedSignal("Position"):Connect(function()
+        if states["2023 XP"] and alvo.Position ~= data.movido then
+            data.base = alvo.Position
+            aplicar()
+        end
+    end))
+    aplicar()
+end
 
 function HUBFN.configurarXP(obj)
     if not obj:IsA("TextLabel") then return end
+    local gui = obj:FindFirstAncestorOfClass("ScreenGui")
+    if gui and string.sub(gui.Name, 1, 6) == "Angell" then return end -- nunca mexe no próprio painel
 
     local function atualizar()
         if not states["2023 XP"] then return end
-
-        if string.find(obj.Text:lower(), "xp") then
+        -- só a palavra "xp" (antes pegava também "expira", "experiência"...)
+        if string.find(obj.Text:lower(), "%f[%a]xp%f[%A]") then
             local pai = obj.Parent
-            if pai and pai:IsA("GuiObject") and not originalPositions[pai] then
-                originalPositions[pai] = pai.Position
-                pai.Position = pai.Position + UDim2.new(0, 0, 0, 35)
-            end
+            if pai and pai:IsA("GuiObject") then empurrarXP(pai) end
         end
-
-        if string.match(obj.Text, "%dm%s*%d+s") and not originalPositions[obj] then
-            originalPositions[obj] = obj.Position
-            obj.Position = obj.Position + UDim2.new(0, 0, 0, 35)
-        end
+        if string.match(obj.Text, "%dm%s*%d+s") then empurrarXP(obj) end
     end
 
     table.insert(xpConnections, obj:GetPropertyChangedSignal("Text"):Connect(atualizar))
@@ -1008,9 +1021,9 @@ function HUBFN.xp2023Off()
     end
     xpConnections = {}
 
-    for element, pos in pairs(originalPositions) do
+    for element, data in pairs(originalPositions) do
         if element and element.Parent then
-            element.Position = pos
+            element.Position = data.base
         end
     end
     originalPositions = {}
@@ -1861,7 +1874,7 @@ local function resolveTexture(id,quiet)
 end
 local styleTicket=0
 -- ===================== EXTRAS: SQUEEZE / MIRA =====================
-local altOn={Squeeze=false,Mira=false,Mochila=false,Slot1=false,ESP=false} -- estado das funções extras
+local altOn={Speed12=false,Tawa=false,Q2020=false,Hotbar=false,Snow=false,Squeeze=false,Mochila=false,Slot1=false,ESP=false} -- estado das funções extras
 local onAltChanged=nil
 local altHandlers={}
 local function setAlt(key,state)
@@ -1919,14 +1932,9 @@ do
 	end))
 end
 
--- ===================== TIRAR MIRA BORRADA =====================
--- (script "crosshair" adaptado) troca o cursor por uma mira nítida enquanto você segura a Gun
--- exclusivo pra Linux e mobile (onde o cursor padrão fica borrado)
--- ao ligar, a aba deslizante ao lado do painel deixa escolher outro cursor (decals de crosshair do marketplace)
+-- ===================== LISTA DE MIRAS (usadas na aba CURSOR) =====================
 local miraApi={
 	DefaultImage="rbxassetid://79658449",
-	State={Key="Padrao",Size=250}, -- cursor e tamanho escolhidos (salvos junto com os ajustes)
-	ByKey={},
 	Options={ -- Id = decal do Creator Store; o nome é o título da página dele
 		{Key="Padrao",Name="Padrão",Id="79658449"},
 		{Key="Little",Name="Little",Id="1827745864"},
@@ -1949,108 +1957,6 @@ local miraApi={
 		{Key="Gatinho",Name="Kitten",Id="5998624788"},
 	},
 }
-for _,option in ipairs(miraApi.Options) do miraApi.ByKey[option.Key]=option end
-do
-	local function clampSize(value)
-		return math.clamp(math.floor((tonumber(value) or 250)/10+0.5)*10,40,400)
-	end
-	pcall(function()
-		if isfile and readfile and isfile("Angell_ajustes.json") then
-			local data=game:GetService("HttpService"):JSONDecode(readfile("Angell_ajustes.json"))
-			local saved=type(data)=="table" and data.Mira
-			if type(saved)=="table" then
-				if type(saved.Key)=="string" and miraApi.ByKey[saved.Key] then miraApi.State.Key=saved.Key end
-				if type(saved.Size)=="number" then miraApi.State.Size=clampSize(saved.Size) end
-			end
-		end
-	end)
-	local mira={Gui=nil,Conn=nil,Icon=nil,Image=nil,Ticket=0}
-	local function applyImage()
-		local crosshair=mira.Image
-		if not crosshair then return end
-		mira.Ticket=mira.Ticket+1
-		local mine=mira.Ticket
-		local option=miraApi.ByKey[miraApi.State.Key] or miraApi.Options[1]
-		crosshair.Size=UDim2.fromOffset(miraApi.State.Size,miraApi.State.Size)
-		if option.Key=="Padrao" then crosshair.Image=miraApi.DefaultImage return end
-		local assetId="rbxassetid://"..option.Id
-		-- enquanto o decal é convertido em imagem (só na primeira vez) fica o cursor padrão
-		if not resolvedTextures[assetId] then crosshair.Image=miraApi.DefaultImage end
-		task.spawn(function()
-			local image=resolveTexture(assetId,true)
-			if mira.Ticket~=mine or not crosshair.Parent then return end
-			crosshair.Image=image
-			local failed=false
-			pcall(function()
-				game:GetService("ContentProvider"):PreloadAsync({crosshair},function(_,status)
-					if status==Enum.AssetFetchStatus.Failure then failed=true end
-				end)
-			end)
-			if failed and mira.Ticket==mine and crosshair.Parent then
-				crosshair.Image=miraApi.DefaultImage
-				warn("[Angell] não consegui carregar o cursor "..option.Name.."; voltei pro padrão")
-			end
-		end)
-	end
-	local function notify()
-		if miraApi.Changed then pcall(miraApi.Changed) end
-		if miraApi.Persist then pcall(miraApi.Persist) end
-	end
-	miraApi.Select=function(key)
-		if not miraApi.ByKey[key] then return false end
-		miraApi.State.Key=key
-		applyImage()
-		notify()
-		return true
-	end
-	miraApi.SetSize=function(size)
-		miraApi.State.Size=clampSize(size)
-		if mira.Image then mira.Image.Size=UDim2.fromOffset(miraApi.State.Size,miraApi.State.Size) end
-		notify()
-	end
-	local function miraStop()
-		mira.Ticket=mira.Ticket+1
-		mira.Image=nil
-		if mira.Conn then mira.Conn:Disconnect() mira.Conn=nil end
-		if mira.Gui then pcall(function() mira.Gui:Destroy() end) mira.Gui=nil end
-		if mira.Icon~=nil then UserInputService.MouseIconEnabled=mira.Icon mira.Icon=nil end
-	end
-	local function miraStart()
-		miraStop()
-		local gui=Instance.new("ScreenGui")
-		gui.Name="crosshair"
-		gui.IgnoreGuiInset=true
-		gui.ResetOnSpawn=false
-		gui.Parent=PlayerGui
-		local crosshair=Instance.new("ImageLabel")
-		crosshair.Name="Crosshair"
-		crosshair.BackgroundTransparency=1
-		crosshair.Image=miraApi.DefaultImage
-		crosshair.Size=UDim2.fromOffset(miraApi.State.Size,miraApi.State.Size)
-		crosshair.AnchorPoint=Vector2.new(0.5,0.5)
-		crosshair.Visible=false
-		crosshair.Parent=gui
-		task.spawn(function() pcall(function() game:GetService("ContentProvider"):PreloadAsync({crosshair}) end) end)
-		local originalIcon=UserInputService.MouseIconEnabled
-		mira.Gui=gui
-		mira.Image=crosshair
-		mira.Icon=originalIcon
-		applyImage()
-		mira.Conn=RunService.RenderStepped:Connect(function()
-			local character=player.Character
-			local gun=character and character:FindFirstChild("Gun")
-			crosshair.Visible=gun~=nil
-			if gun then
-				UserInputService.MouseIconEnabled=false
-				local pos=UserInputService:GetMouseLocation()
-				crosshair.Position=UDim2.fromOffset(pos.X,pos.Y)
-			else
-				UserInputService.MouseIconEnabled=originalIcon
-			end
-		end)
-	end
-	altHandlers.Mira=function(on) if on then miraStart() else miraStop() end end
-end
 -- ===================== MOCHILA ANTIGA + SLOT 1 (KNIFE/GUN) =====================
 do
 	local StarterGui=game:GetService("StarterGui")
@@ -2691,10 +2597,10 @@ local function updateRow(rowKey)
 end
 -- texto = função do HUB; {chave,título} = função extra (Squeeze, Mira, Mochila, Slot1, ESP)
 local PANEL_TABS={
-	{"Movimento","MOVIMENTO",{"SPEED OLD","SPEED COIL","GRAVITY COIL","2023 SHIFT","2024 SHIFT",{"Squeeze","SQUEEZE"}}},
-	{"Visual","VISUAL",{"2023 QUALITY","2023 XP","ANIM ANTIGA"}},
+	{"Movimento","MOVIMENTO",{"SPEED OLD","SPEED COIL","GRAVITY COIL","2023 SHIFT","2024 SHIFT",{"Squeeze","SQUEEZE"},{"Tawa","SPEED TAWA (R)"},{"Speed12","SPEED 1.2 (G)"}},function(list) SESSION.MoveList=list end},
+	{"Visual","VISUAL",{"2023 QUALITY","2023 XP","ANIM ANTIGA",{"Q2020","2020 QUALITY"},{"Hotbar","HOT BAR 2025"}}},
 	{"Audio","AUDIO / CHAT",{"SOM DA ARMA","BALAO DE CHAT OLD","VOICE 2023"}},
-	{"Extras","EXTRAS",{"CONFETE","TIRAR X DA GUN","ANTI INVALID",{"Mira","TIRAR MIRA BORRADA"},{"ESP","ESP DE PAPÉIS"}}},
+	{"Extras","EXTRAS",{"CONFETE","TIRAR X DA GUN","ANTI INVALID",{"ESP","ESP DE PAPÉIS"},{"Snow","BOLA DE NEVE"}}},
 	{"Mochila","MOCHILA",{{"Mochila","MOCHILA ANTIGA"},{"Slot1","SLOT 1: SÓ KNIFE / GUN"}}},
 }
 local function buildToggleTab(key,title,items,extra)
@@ -2740,162 +2646,9 @@ local function buildToggleTab(key,title,items,extra)
 	registerTab(key,title,page)
 end
 for _,entry in ipairs(PANEL_TABS) do buildToggleTab(entry[1],entry[2],entry[3],entry[4]) end
--- aba que desliza do lado do painel quando o TIRAR MIRA BORRADA está ligado: escolher o cursor (crosshair)
--- a setinha na ponta recolhe/abre a aba; se faltar espaço na direita da tela ela abre pela esquerda
-local miraDrawer=(function()
-	local DW,HW,GAP=200,20,4
-	local HOLDER_W=DW+GAP+HW
-	local HOLDER_Y,HOLDER_H=72,326
-	local HANDLE_Y=24
-	local holder=create("Frame",{Name="MiraDrawer",Size=UDim2.fromOffset(HOLDER_W,HOLDER_H),Position=UDim2.fromOffset(WIDTH,HOLDER_Y),BackgroundTransparency=1,ClipsDescendants=true,Visible=false,Parent=mainFrame})
-	local slider=create("Frame",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Parent=holder})
-	local drawer=create("Frame",{Name="Gaveta",Size=UDim2.new(0,DW,1,-8),Position=UDim2.fromOffset(0,4),BackgroundColor3=WHITE,BackgroundTransparency=0.06,BorderSizePixel=0,Parent=slider},{corner(UDim.new(0,18)),stroke(LINE,3),gradient(120,SKY,LAVENDER,BLUSH)})
-	local handle=create("TextButton",{Name="Alca",Size=UDim2.fromOffset(HW,56),Position=UDim2.fromOffset(DW+GAP,HANDLE_Y),Text="‹",Font=Enum.Font.FredokaOne,TextSize=18,TextColor3=INK,BackgroundColor3=CARD,BackgroundTransparency=0.15,AutoButtonColor=false,BorderSizePixel=0,Parent=slider},{corner(UDim.new(0,10)),stroke(LINE,1.5)})
-
-	label({Size=UDim2.new(1,-28,0,18),Position=UDim2.fromOffset(14,10),Text="CURSOR",TextSize=14,TextXAlignment=Enum.TextXAlignment.Left,Parent=drawer})
-	label({Size=UDim2.new(1,-28,0,12),Position=UDim2.fromOffset(14,28),Text="crosshairs do marketplace",Font=Enum.Font.GothamMedium,TextSize=10,TextColor3=INK_SOFT,TextXAlignment=Enum.TextXAlignment.Left,Parent=drawer})
-
-	-- tamanho (segure - ou + pra mudar mais rápido)
-	local sizeRow=create("Frame",{Size=UDim2.new(1,-16,0,30),Position=UDim2.fromOffset(8,46),BackgroundColor3=CARD,BackgroundTransparency=0.3,BorderSizePixel=0,Parent=drawer},{corner(UDim.new(1,0))})
-	label({Size=UDim2.fromOffset(70,30),Position=UDim2.fromOffset(12,0),Text="Tamanho",TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,Parent=sizeRow})
-	local function stepButton(text,x)
-		return create("TextButton",{Size=UDim2.fromOffset(24,24),Position=UDim2.new(0,x,0,3),Text=text,Font=Enum.Font.FredokaOne,TextSize=16,TextColor3=INK,BackgroundColor3=CARD,BackgroundTransparency=0.2,AutoButtonColor=false,BorderSizePixel=0,Parent=sizeRow},{corner(UDim.new(1,0)),stroke(LINE,1.5)})
-	end
-	local minusButton=stepButton("-",86)
-	local sizeValue=label({Size=UDim2.fromOffset(36,30),Position=UDim2.fromOffset(112,0),Text=tostring(miraApi.State.Size),TextSize=13,Parent=sizeRow})
-	local plusButton=stepButton("+",150)
-	local function holdRepeat(button,fn)
-		local ticket=0
-		button.MouseButton1Down:Connect(function()
-			ticket=ticket+1
-			local mine=ticket
-			fn()
-			task.spawn(function()
-				task.wait(0.4)
-				while ticket==mine and button.Parent do fn() task.wait(0.07) end
-			end)
-		end)
-		local function release() ticket=ticket+1 end
-		button.MouseButton1Up:Connect(release)
-		button.MouseLeave:Connect(release)
-	end
-	holdRepeat(minusButton,function() miraApi.SetSize(miraApi.State.Size-10) end)
-	holdRepeat(plusButton,function() miraApi.SetSize(miraApi.State.Size+10) end)
-
-	-- grade de cursores (cada um mostra a prévia da imagem)
-	local list=create("ScrollingFrame",{
-		Size=UDim2.new(1,-16,1,-92),Position=UDim2.fromOffset(8,84),BackgroundTransparency=1,BorderSizePixel=0,
-		ScrollBarThickness=3,ScrollBarImageColor3=ACCENT,ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,Parent=drawer,
-	},{
-		create("UIGridLayout",{CellSize=UDim2.fromOffset(84,64),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder}),
-		create("UIPadding",{PaddingTop=UDim.new(0,3),PaddingBottom=UDim.new(0,3),PaddingLeft=UDim.new(0,3),PaddingRight=UDim.new(0,3)}),
-	})
-	local chips={}
-	for index,option in ipairs(miraApi.Options) do
-		local chipStroke=stroke(LINE,1.5)
-		local chip=create("TextButton",{Name=option.Key,LayoutOrder=index,Text="",BackgroundColor3=CARD,BackgroundTransparency=0.4,AutoButtonColor=false,BorderSizePixel=0,Parent=list},{corner(UDim.new(0,14)),chipStroke})
-		-- fundo cinza médio fixo pra enxergar mira branca e preta
-		local backing=create("Frame",{Size=UDim2.fromOffset(34,34),Position=UDim2.new(0.5,-17,0,6),BackgroundColor3=Color3.fromRGB(140,144,160),BorderSizePixel=0,Parent=chip},{corner(UDim.new(0,10))})
-		local preview=create("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Image="",ScaleType=Enum.ScaleType.Fit,Parent=backing})
-		local nameLabel=label({Size=UDim2.new(1,-8,0,16),Position=UDim2.fromOffset(4,44),Text=option.Name,TextScaled=true,Font=Enum.Font.GothamMedium,Parent=chip})
-		create("UITextSizeConstraint",{MaxTextSize=11,Parent=nameLabel})
-		chips[option.Key]={Chip=chip,Stroke=chipStroke,Preview=preview}
-		chip.MouseButton1Click:Connect(function() miraApi.Select(option.Key) end)
-	end
-	local function refresh()
-		for key,entry in pairs(chips) do
-			local selected=key==miraApi.State.Key
-			tween(entry.Chip,0.15,{BackgroundTransparency=selected and 0 or 0.4})
-			entry.Stroke.Color=selected and ACCENT or LINE
-			entry.Stroke.Thickness=selected and 2.5 or 1.5
-		end
-		sizeValue.Text=tostring(miraApi.State.Size)
-	end
-	miraApi.Changed=refresh
-	refresh()
-
-	-- as prévias só são baixadas na primeira vez que a aba abre (decal -> imagem, uma por vez)
-	local previewsStarted=false
-	local function loadPreviews()
-		if previewsStarted then return end
-		previewsStarted=true
-		task.spawn(function()
-			for _,option in ipairs(miraApi.Options) do
-				local entry=chips[option.Key]
-				if entry and entry.Preview.Parent then
-					if option.Key=="Padrao" then
-						entry.Preview.Image=miraApi.DefaultImage
-					else
-						local ok,image=pcall(resolveTexture,"rbxassetid://"..option.Id,true)
-						if ok and image and entry.Preview.Parent then entry.Preview.Image=image end
-					end
-				end
-			end
-		end)
-	end
-
-	-- abrir / recolher / sumir
-	local active,open,side=false,true,"R"
-	local hideTicket=0
-	local function layout(newSide)
-		side=newSide
-		holder.Position=side=="R" and UDim2.fromOffset(WIDTH,HOLDER_Y) or UDim2.fromOffset(-HOLDER_W,HOLDER_Y)
-		drawer.Position=side=="R" and UDim2.fromOffset(0,4) or UDim2.fromOffset(HW+GAP,4)
-		handle.Position=side=="R" and UDim2.fromOffset(DW+GAP,HANDLE_Y) or UDim2.fromOffset(0,HANDLE_Y)
-	end
-	local function sliderX(state)
-		local direction=side=="R" and -1 or 1
-		if state=="open" then return 0 end
-		if state=="closed" then return direction*(DW+GAP) end
-		return direction*HOLDER_W
-	end
-	local function render()
-		local state=(not active) and "hidden" or (open and "open" or "closed")
-		handle.Text=((side=="R")==(state=="open")) and "‹" or "›"
-		tween(slider,0.3,{Position=UDim2.fromOffset(sliderX(state),0)},Enum.EasingStyle.Quint)
-	end
-	local function chooseSide()
-		local cam=workspace.CurrentCamera
-		local viewport=cam and cam.ViewportSize or Vector2.new(1280,720)
-		local scale=mainScale.Scale
-		local left=mainFrame.AbsolutePosition.X
-		local width=mainFrame.AbsoluteSize.X
-		if width<=0 then return "R" end
-		local rightRoom=viewport.X-(left+width)
-		if rightRoom>=(HOLDER_W+6)*scale then return "R" end
-		return left>rightRoom and "L" or "R"
-	end
-	local function setActive(on)
-		on=on==true
-		if on==active then return end
-		active=on
-		hideTicket=hideTicket+1
-		if on then
-			layout(chooseSide())
-			if not holder.Visible then slider.Position=UDim2.fromOffset(sliderX("hidden"),0) end
-			holder.Visible=true
-			open=true
-			loadPreviews()
-			refresh()
-		else
-			local mine=hideTicket
-			task.delay(0.4,function()
-				if hideTicket==mine and not active then holder.Visible=false end
-			end)
-		end
-		render()
-	end
-	handle.MouseButton1Click:Connect(function()
-		if not active then return end
-		open=not open
-		render()
-	end)
-	return {SetActive=setActive}
-end)()
 if N4T then N4T.hooks.update=function(name) updateRow("hub:"..name) end end
 onAltChanged=function(key)
 	updateRow("alt:"..key)
-	if key=="Mira" then miraDrawer.SetActive(altOn.Mira==true) end
 end
 
 -- ===================== ESP / ITENS / CURSOR =====================
@@ -3171,25 +2924,28 @@ local allCursors={
     {Name="Pudding", Id="rbxassetid://110867449950229"}
 }
 local DefaultImages={"rbxasset://textures/MouseLockedCursor.png","rbxasset://textures/MouseLockedCursor@2x.png"}
-local cursorSize,currentCursor=32,nil
-local normalSize,miraSize,isMira,pickTicket=32,miraApi.State.Size,false,0 -- as miras têm borda transparente, por isso o tamanho é separado
+-- dois escolhidos separados: o cursor (shift lock) e a mira (só com a Gun na mão)
+local picks={cursor={size=32},mira={size=250}}
+local editing="cursor" -- qual dos dois os botões - e + mudam
 local found={} -- objeto -> aparência original
 local function isLock(v)
 	if not (v:IsA("ImageLabel") or v:IsA("ImageButton")) or v:IsDescendantOf(screenGui) then return false end
-	local n=string.lower(v.Name)
-	return table.find(DefaultImages,v.Image)~=nil or string.find(n,"shift")~=nil or string.find(n,"lock")~=nil
+	if table.find(DefaultImages,v.Image) then return true end
+	if not v:IsA("ImageLabel") then return false end -- não mexe no botão de ligar o shift
+	local n=string.gsub(string.lower(v.Name),"[%s_%-]","")
+	return string.find(n,"shiftlock")~=nil or string.find(n,"mouselock")~=nil
 end
-local function apply()
-	if not currentCursor then return end
-	for v in pairs(found) do
-		if v.Parent then
-			v.Image=currentCursor
-			v.Size=UDim2.fromOffset(cursorSize,cursorSize)
-			v.ImageTransparency=cursorSize==0 and 1 or 0
-			v.BackgroundTransparency=1
-			v.ScaleType=Enum.ScaleType.Fit
-		end
+local overlayGui,overlay,savedIcon=nil,nil,nil
+local function onScreen(v)
+	while v do
+		if v:IsA("GuiObject") and not v.Visible then return false end
+		if v:IsA("LayerCollector") then return v.Enabled end
+		v=v.Parent
 	end
+	return false
+end
+local function releaseIcon()
+	if savedIcon~=nil then UserInputService.MouseIconEnabled=savedIcon savedIcon=nil end
 end
 local function remember(v)
 	pcall(function()
@@ -3198,26 +2954,79 @@ local function remember(v)
 		end
 	end)
 end
-local function restore()
-	pickTicket=pickTicket+1
-	currentCursor=nil
+local putBack
+local function step()
+	local character=player.Character
+	local withGun=picks.mira.image~=nil and character~=nil and character:FindFirstChild("Gun")~=nil
+	local active=(withGun and picks.mira) or (picks.cursor.image and picks.cursor) or nil
+	local replaced=false
 	for v,old in pairs(found) do
-		for k,value in pairs(old) do pcall(function() v[k]=value end) end
+		if v.Parent then
+			if active then
+				pcall(function()
+					v.Image=active.image
+					v.Size=UDim2.fromOffset(active.size,active.size)
+					v.ImageTransparency=active.size==0 and 1 or 0
+					v.BackgroundTransparency=1
+					v.ScaleType=Enum.ScaleType.Fit
+				end)
+				old.Changed=true
+				if onScreen(v) then replaced=true end
+			elseif old.Changed then
+				old.Changed=false
+				pcall(function()
+					v.Image,v.Size,v.ScaleType=old.Image,old.Size,old.ScaleType
+					v.ImageTransparency,v.BackgroundTransparency=old.ImageTransparency,old.BackgroundTransparency
+				end)
+			end
+		end
 	end
+	-- a mira aparece sempre que está com a Gun; o cursor só com o mouse travado (shift lock)
+	local show=active~=nil and not replaced and (withGun or UserInputService.MouseBehavior==Enum.MouseBehavior.LockCenter)
+	overlay.Visible=show and active.size>0
+	if not show then releaseIcon() return end
+	if savedIcon==nil then savedIcon=UserInputService.MouseIconEnabled end
+	UserInputService.MouseIconEnabled=false
+	local pos=UserInputService:GetMouseLocation()
+	overlay.Image=active.image
+	overlay.Size=UDim2.fromOffset(active.size,active.size)
+	overlay.Position=UDim2.fromOffset(pos.X,pos.Y)
 end
 local scanned=false
-local function choose(id)
+local function start()
 	if not scanned then
 		scanned=true
 		for _,v in ipairs(game:GetDescendants()) do remember(v) end
 		track(game.DescendantAdded:Connect(function(v)
 			local ok,image=pcall(function() return v:IsA("ImageLabel") or v:IsA("ImageButton") end)
 			if not (ok and image) then return end
-			task.delay(1,function() if SESSION.Alive then remember(v) apply() end end)
+			task.delay(1,function() if SESSION.Alive then remember(v) end end)
 		end))
 	end
-	currentCursor=id
-	apply()
+	if not overlayGui then
+		overlayGui=create("ScreenGui",{Name="AngellCursor",ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=999,Parent=PlayerGui})
+		overlay=create("ImageLabel",{Name="AngellImage",AnchorPoint=Vector2.new(0.5,0.5),BackgroundTransparency=1,ScaleType=Enum.ScaleType.Fit,Visible=false,Parent=overlayGui})
+		RunService:BindToRenderStep("AngellCursor",Enum.RenderPriority.Last.Value,step)
+	end
+end
+local tickets={cursor=0,mira=0}
+local function restore()
+	for kind,selected in pairs(picks) do
+		selected.image,selected.name=nil,nil
+		tickets[kind]=tickets[kind]+1
+	end
+	pcall(function() RunService:UnbindFromRenderStep("AngellCursor") end)
+	releaseIcon()
+	if overlayGui then overlayGui:Destroy() overlayGui,overlay=nil,nil end
+	for v,old in pairs(found) do
+		if old.Changed then putBack(v) old.Changed=false end
+	end
+end
+-- devolve a aparência original (a marca "Changed" é só nossa, não vai pro objeto)
+putBack=function(v)
+	for k,value in pairs(found[v]) do
+		if k~="Changed" then pcall(function() v[k]=value end) end
+	end
 end
 local previousCleanup=SESSION.Cleanup
 SESSION.Cleanup=function() restore() if previousCleanup then previousCleanup() end end
@@ -3229,27 +3038,44 @@ local minus=button(sizeRow,{Size=UDim2.fromOffset(34,30),Text="-"})
 local sizeText=label({Size=UDim2.fromOffset(90,30),Position=UDim2.fromOffset(36,0),Text="tam. 32",TextSize=13,Parent=sizeRow})
 local plus=button(sizeRow,{Size=UDim2.fromOffset(34,30),Position=UDim2.fromOffset(128,0),Text="+"})
 local reset=button(sizeRow,{Size=UDim2.new(1,-168,1,0),Position=UDim2.fromOffset(168,0),Text="normal"})
-local function showSize() sizeText.Text="tam. "..cursorSize end
+local function showSize() sizeText.Text="tam. "..picks[editing].size end
+local SAVE_FILE="Angell_cursor.json"
+local function save()
+	if not writefile then return end
+	pcall(function()
+		writefile(SAVE_FILE,game:GetService("HttpService"):JSONEncode({
+			cursor={name=picks.cursor.name,size=picks.cursor.size},
+			mira={name=picks.mira.name,size=picks.mira.size},
+		}))
+	end)
+end
 local function resize(d)
-	cursorSize=math.clamp(cursorSize+d*(isMira and 10 or 4),0,400)
-	if isMira then miraSize=cursorSize else normalSize=cursorSize end
+	local selected=picks[editing]
+	selected.size=math.clamp(selected.size+d*(editing=="mira" and 10 or 4),0,400)
 	showSize()
-	apply()
+	save()
 end
 minus.MouseButton1Click:Connect(function() resize(-1) end)
 plus.MouseButton1Click:Connect(function() resize(1) end)
-reset.MouseButton1Click:Connect(restore)
+reset.MouseButton1Click:Connect(function() restore() save() end)
 local function pick(data)
-	pickTicket=pickTicket+1
-	local mine=pickTicket
-	isMira=data.Mira==true
-	cursorSize=isMira and miraSize or normalSize
+	local kind=data.Mira and "mira" or "cursor"
+	editing=kind
+	tickets[kind]=tickets[kind]+1
+	local mine=tickets[kind]
+	picks[kind].name=data.Name
 	showSize()
-	if data.Image then choose(data.Image) return end
-	if not isMira then choose(data.Id) return end
-	task.spawn(function() -- miras são decals: converte pra imagem antes de usar
-		local ok,image=pcall(resolveTexture,data.Id,true)
-		if ok and image and mine==pickTicket and SESSION.Alive then choose(image) end
+	save()
+	task.spawn(function()
+		local image=data.Image or data.Id
+		if not data.Image and string.sub(data.Id,1,11)~="rbxthumb://" then
+			local ok,result=pcall(resolveTexture,data.Id,true)
+			if ok and result and result~=data.Id then image=result
+			else image="rbxthumb://type=Asset&id="..string.match(data.Id,"%d+").."&w=420&h=420" end
+		end
+		if mine~=tickets[kind] or not SESSION.Alive then return end
+		picks[kind].image=image
+		start()
 	end)
 end
 local function section(y,title,list)
@@ -3268,7 +3094,335 @@ local miras={}
 for _,option in ipairs(miraApi.Options) do
 	table.insert(miras,{Name=option.Name,Id="rbxassetid://"..option.Id,Mira=true,Image=option.Key=="Padrao" and miraApi.DefaultImage or nil})
 end
-if SESSION.Mobile then section(40,"CURSORES",allCursors) else section(40,"MIRAS",miras) end
+section(section(40,"CURSORES",allCursors),"MIRAS (SÓ COM A GUN)",miras)
+pcall(function() -- volta com os últimos usados
+	if not (isfile and readfile and isfile(SAVE_FILE)) then return end
+	local saved=game:GetService("HttpService"):JSONDecode(readfile(SAVE_FILE))
+	for kind,list in pairs({cursor=allCursors,mira=miras}) do
+		local entry=saved[kind]
+		if type(entry)=="table" then
+			if type(entry.size)=="number" then picks[kind].size=math.clamp(entry.size,0,400) end
+			for _,data in ipairs(list) do
+				if data.Name==entry.name then pick(data) break end
+			end
+		end
+	end
+	editing="cursor"
+	showSize()
+end)
+end)()
+
+-- ===================== SPEED TAWA / 2020 / HOT BAR / NEVE / EMOTES =====================
+;(function()
+local Lighting=game:GetService("Lighting")
+local Debris=game:GetService("Debris")
+local function disconnect(list)
+	for _,c in ipairs(list) do pcall(function() c:Disconnect() end) end
+	table.clear(list)
+end
+local function keep(list,c) table.insert(list,c) return track(c) end
+
+-- SPEED TAWA (peso atrás do personagem + impulso ao virar andando de costas)
+do
+	local speed,cons,weight=0.3,{},nil
+	local function remove() if weight then weight:Destroy() weight=nil end end
+	local function deploy(char)
+		remove()
+		local root=char and char:WaitForChild("HumanoidRootPart",5)
+		if not root or not altOn.Tawa then return end
+		weight=create("Part",{Name="CoMWeight_Object",Size=Vector3.new(1,1,1),Transparency=1,CanCollide=false,CanQuery=false,CanTouch=false,CustomPhysicalProperties=PhysicalProperties.new(20.6,0.3,0.5)})
+		weight.CFrame=root.CFrame
+		create("Weld",{Part0=root,Part1=weight,C0=CFrame.new(0,0,5.2),Parent=weight})
+		weight.Parent=char
+	end
+	altHandlers.Tawa=function(on)
+		disconnect(cons)
+		remove()
+		if not on then return end
+		task.spawn(deploy,player.Character)
+		keep(cons,player.CharacterAdded:Connect(function(char) task.wait(0.1) deploy(char) end))
+		local last,elapsed=workspace.CurrentCamera.CFrame.LookVector,0
+		keep(cons,RunService.Heartbeat:Connect(function(dt)
+			elapsed=elapsed+dt
+			if elapsed<0.05 then return end
+			local look=workspace.CurrentCamera.CFrame.LookVector
+			local turn=(look-last).Magnitude/elapsed
+			local step=elapsed
+			last,elapsed=look,0
+			local char=player.Character
+			local root=char and char:FindFirstChild("HumanoidRootPart")
+			local humanoid=char and char:FindFirstChildOfClass("Humanoid")
+			if not (root and humanoid) then return end
+			local move=humanoid.MoveDirection
+			if move.Magnitude>=0.1 and move:Dot(look)<-0.35 and turn>8 then
+				root:ApplyImpulse(move.Unit*(math.clamp(turn*1.8,0,90)*speed*step*55)*root.AssemblyMass)
+			end
+		end))
+	end
+	track(UserInputService.InputBegan:Connect(function(input,processed)
+		if not processed and input.KeyCode==Enum.KeyCode.R then setAlt("Tawa",not altOn.Tawa) end
+	end))
+
+	local list=SESSION.MoveList
+	if list then
+		local row=create("Frame",{LayoutOrder=100,Size=UDim2.new(1,0,0,30),BackgroundTransparency=1,Parent=list})
+		local function button(x,text)
+			return create("TextButton",{Size=UDim2.fromOffset(34,30),Position=UDim2.new(x,x==1 and -34 or 0,0,0),Text=text,Font=Enum.Font.FredokaOne,TextSize=18,TextColor3=INK,BackgroundColor3=CARD,BackgroundTransparency=0.25,BorderSizePixel=0,Parent=row},{corner(),stroke(LINE,1.5)})
+		end
+		local minus,plus=button(0,"-"),button(1,"+")
+		local text=label({Size=UDim2.new(1,-76,1,0),Position=UDim2.fromOffset(38,0),Text="força do tawa: 0.3",TextSize=13,Parent=row})
+		local function change(d)
+			speed=math.clamp(math.floor((speed+d)*10+0.5)/10,0,0.5)
+			text.Text=string.format("força do tawa: %.1f",speed)
+		end
+		minus.MouseButton1Click:Connect(function() change(-0.1) end)
+		plus.MouseButton1Click:Connect(function() change(0.1) end)
+	end
+end
+
+-- 2020 QUALITY
+do
+	local cons,saved,effects,lights={},{},{},{}
+	local props={"Technology","GlobalShadows","Brightness","ClockTime","ExposureCompensation","Ambient","OutdoorAmbient","FogStart","FogEnd","FogColor","EnvironmentDiffuseScale","EnvironmentSpecularScale","ColorShift_Top","ColorShift_Bottom"}
+	local function isEffect(o) return o:IsA("Atmosphere") or o:IsA("BloomEffect") or o:IsA("SunRaysEffect") or o:IsA("ColorCorrectionEffect") or o:IsA("DepthOfFieldEffect") end
+	local function stash(o) if isEffect(o) then effects[o]=true o.Parent=nil end end
+	local function dim(o)
+		if (o:IsA("PointLight") or o:IsA("SpotLight") or o:IsA("SurfaceLight")) and o.Enabled then lights[o]=true o.Enabled=false end
+	end
+	altHandlers.Q2020=function(on)
+		disconnect(cons)
+		if not on then
+			for name,value in pairs(saved) do pcall(function() Lighting[name]=value end) end
+			for o in pairs(effects) do pcall(function() o.Parent=Lighting end) end
+			for o in pairs(lights) do pcall(function() o.Enabled=true end) end
+			saved,effects,lights={},{},{}
+			return
+		end
+		for _,name in ipairs(props) do pcall(function() saved[name]=Lighting[name] end) end
+		for _,o in ipairs(Lighting:GetChildren()) do stash(o) end
+		local gray=Color3.fromRGB(148,148,148)
+		for name,value in pairs({Technology=Enum.Technology.Compatibility,GlobalShadows=false,Brightness=2.12,ClockTime=14,ExposureCompensation=0,Ambient=gray,OutdoorAmbient=gray,FogStart=100000,FogEnd=100000,FogColor=Color3.new(1,1,1),EnvironmentDiffuseScale=0,EnvironmentSpecularScale=0,ColorShift_Top=Color3.new(),ColorShift_Bottom=Color3.new()}) do
+			pcall(function() Lighting[name]=value end)
+		end
+		for _,o in ipairs(workspace:GetDescendants()) do dim(o) end
+		keep(cons,Lighting.ChildAdded:Connect(function(o) task.defer(stash,o) end))
+		keep(cons,workspace.DescendantAdded:Connect(dim))
+	end
+end
+
+-- HOT BAR 2025 (botão de emotes no slot 2)
+do
+	local cons={}
+	local function mine()
+		for _,box in ipairs({player:FindFirstChild("Backpack"),player.Character}) do
+			for _,o in ipairs(box:GetChildren()) do
+				if o:GetAttribute("AngellHotbar") then return o end
+			end
+		end
+	end
+	local function make()
+		local backpack=player:WaitForChild("Backpack",5)
+		if not backpack or not altOn.Hotbar or mine() then return end
+		local tool=create("Tool",{Name=string.lower(player.LocaleId)=="fr-fr" and "Émotes" or "Emotes",RequiresHandle=false,CanBeDropped=false})
+		tool:SetAttribute("AngellHotbar",true)
+		local tools={}
+		for _,o in ipairs(backpack:GetChildren()) do if o:IsA("Tool") then table.insert(tools,o) end end
+		table.insert(tools,math.min(2,#tools+1),tool)
+		for _,o in ipairs(tools) do o.Parent=nil end
+		for _,o in ipairs(tools) do o.Parent=backpack end
+	end
+	altHandlers.Hotbar=function(on)
+		disconnect(cons)
+		if not on then
+			local tool=mine()
+			if tool then tool:Destroy() end
+			return
+		end
+		task.spawn(make)
+		keep(cons,player.CharacterAdded:Connect(function() task.wait(0.5) make() end))
+	end
+end
+
+-- BOLA DE NEVE
+do
+	local cons,tool,busy={},nil,false
+	local ICON="rbxthumb://type=Asset&w=150&h=150&id=6123754554"
+	local WHITE_SNOW=Color3.fromRGB(244,247,255)
+	local function ball(name,parent)
+		return create("Part",{Name=name,Shape=Enum.PartType.Ball,Size=Vector3.new(1,1,1),Material=Enum.Material.Sand,Color=WHITE_SNOW,CanCollide=false,Massless=name=="Handle",Parent=parent})
+	end
+	local function burst(at)
+		local impact=create("Part",{Name="SnowballImpact",Size=Vector3.new(0.1,0.1,0.1),Transparency=1,Anchored=true,CanCollide=false,CanQuery=false,CFrame=at,Parent=workspace})
+		local e=create("ParticleEmitter",{Texture="rbxassetid://2346141109",Enabled=false,Speed=NumberRange.new(4),Size=NumberSequence.new(0.19,0),SpreadAngle=Vector2.new(180,180),Lifetime=NumberRange.new(1),Parent=impact})
+		e:Emit(10)
+		Debris:AddItem(impact,1)
+	end
+	local function throw()
+		local char=player.Character
+		local humanoid=char and char:FindFirstChildOfClass("Humanoid")
+		local root=char and char:FindFirstChild("HumanoidRootPart")
+		local handle=tool and tool:FindFirstChild("Handle")
+		if busy or not (humanoid and root and handle) or humanoid.Health<=0 then return end
+		busy=true
+		pcall(function()
+			local animation=create("Animation",{AnimationId="rbxassetid://18324269091"})
+			local play=(humanoid:FindFirstChildOfClass("Animator") or humanoid):LoadAnimation(animation)
+			play.Priority=Enum.AnimationPriority.Action4
+			play:Play()
+		end)
+		task.wait(0.7)
+		if root.Parent and handle.Parent then
+			handle.Transparency=1
+			local target
+			if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+				local camera=workspace.CurrentCamera
+				local ray=camera:ViewportPointToRay(camera.ViewportSize.X/2,camera.ViewportSize.Y/2)
+				target=ray.Origin+ray.Direction*1000
+			else
+				target=player:GetMouse().Hit.Position
+			end
+			local dir=target-(root.Position+Vector3.new(0,1.5,0))
+			local flat=Vector3.new(dir.X,0,dir.Z)
+			flat=flat.Magnitude>0.1 and flat.Unit or root.CFrame.LookVector
+			local forward=UserInputService.MouseBehavior==Enum.MouseBehavior.LockCenter and 120 or math.clamp(dir.Magnitude*2.2,20,120)
+			local ballPart=ball("SnowballProjectile",nil)
+			ballPart.CFrame=CFrame.new(handle.Position)
+			ballPart.Parent=workspace
+			ballPart.AssemblyLinearVelocity=flat*forward+Vector3.new(0,25,0)
+			local hit
+			hit=ballPart.Touched:Connect(function(other)
+				if other:IsDescendantOf(char) or other.Name=="SnowballProjectile" then return end
+				hit:Disconnect()
+				burst(ballPart.CFrame)
+				ballPart:Destroy()
+			end)
+			Debris:AddItem(ballPart,4)
+		end
+		task.wait(2)
+		if handle.Parent then handle.Transparency=0 end
+		busy=false
+	end
+	local function give()
+		local backpack=player:WaitForChild("Backpack",5)
+		if not backpack or not altOn.Snow then return end
+		if tool and (tool.Parent==backpack or tool.Parent==player.Character) then return end
+		busy=false
+		tool=create("Tool",{Name="SnowballToy",TextureId=ICON,RequiresHandle=true,CanBeDropped=false,GripPos=Vector3.new(0.03,-0.24,-0.01)})
+		ball("Handle",tool)
+		tool.Activated:Connect(throw)
+		tool.Parent=backpack
+	end
+	altHandlers.Snow=function(on)
+		disconnect(cons)
+		if tool then tool:Destroy() tool=nil end
+		if not on then return end
+		task.spawn(give)
+		keep(cons,player.CharacterAdded:Connect(function() task.wait(1) give() end))
+	end
+end
+
+SESSION.StopExtras=function()
+	for _,key in ipairs({"Speed12","Tawa","Q2020","Hotbar","Snow"}) do
+		if altOn[key] then pcall(setAlt,key,false) end
+	end
+end
+
+-- SPEED 1.2 (refeito a partir da versão desofuscada: corre mais só no ar; boost de pulo de 8s)
+do
+	local airSpeed,cons,base,humanoidNow=32,{},nil,nil
+	local boosting=false
+	local function land()
+		if base and humanoidNow and humanoidNow.Parent then humanoidNow.WalkSpeed=base end
+		base=nil
+	end
+	altHandlers.Speed12=function(on)
+		disconnect(cons)
+		land()
+		if not on then return end
+		keep(cons,RunService.RenderStepped:Connect(function()
+			local char=player.Character
+			local humanoid=char and char:FindFirstChildOfClass("Humanoid")
+			if humanoid~=humanoidNow then humanoidNow,base=humanoid,nil end
+			if not humanoid then return end
+			local state=humanoid:GetState()
+			local air=state==Enum.HumanoidStateType.Jumping or state==Enum.HumanoidStateType.Freefall
+			if air and humanoid.MoveDirection.Magnitude>0 then
+				base=base or humanoid.WalkSpeed
+				humanoid.WalkSpeed=airSpeed
+			else
+				land()
+			end
+		end))
+	end
+
+	local boostButton
+	local function boost()
+		local char=player.Character
+		local humanoid=char and char:FindFirstChildOfClass("Humanoid")
+		if boosting or not altOn.Speed12 or not humanoid then return end
+		boosting=true
+		local key=humanoid.UseJumpPower and "JumpPower" or "JumpHeight"
+		local old=humanoid[key]
+		humanoid[key]=key=="JumpPower" and 100 or 25
+		task.spawn(function()
+			local finish=os.clock()+8
+			while SESSION.Alive and altOn.Speed12 and humanoid.Parent and os.clock()<finish do
+				if boostButton then boostButton.Text=string.format("BOOST: %.1fs",finish-os.clock()) end
+				task.wait(0.1)
+			end
+			if humanoid.Parent then humanoid[key]=old end
+			if boostButton then boostButton.Text="BOOST (F)" end
+			boosting=false
+		end)
+	end
+	track(UserInputService.InputBegan:Connect(function(input,processed)
+		if processed then return end
+		if input.KeyCode==Enum.KeyCode.G then setAlt("Speed12",not altOn.Speed12) end
+		if input.KeyCode==Enum.KeyCode.F then boost() end
+	end))
+
+	local list=SESSION.MoveList
+	if list then
+		local row=create("Frame",{LayoutOrder=101,Size=UDim2.new(1,0,0,30),BackgroundTransparency=1,Parent=list})
+		local function button(parent,props)
+			props.Font=Enum.Font.FredokaOne props.TextSize=props.TextSize or 18 props.TextColor3=INK
+			props.BackgroundColor3=CARD props.BackgroundTransparency=0.25 props.BorderSizePixel=0 props.Parent=parent
+			return create("TextButton",props,{corner(),stroke(LINE,1.5)})
+		end
+		local minus=button(row,{Size=UDim2.fromOffset(34,30),Text="-"})
+		local plus=button(row,{Size=UDim2.fromOffset(34,30),Position=UDim2.new(1,-34,0,0),Text="+"})
+		local text=label({Size=UDim2.new(1,-76,1,0),Position=UDim2.fromOffset(38,0),Text="velocidade 1.2: 32",TextSize=13,Parent=row})
+		local function change(d)
+			airSpeed=math.clamp(airSpeed+d,16,80)
+			text.Text="velocidade 1.2: "..airSpeed
+		end
+		minus.MouseButton1Click:Connect(function() change(-2) end)
+		plus.MouseButton1Click:Connect(function() change(2) end)
+		boostButton=button(list,{LayoutOrder=102,Size=UDim2.new(1,0,0,34),Text="BOOST (F)",TextSize=13})
+		boostButton.MouseButton1Click:Connect(boost)
+	end
+end
+
+-- LOADERS (código baixado de fora)
+local function loader(parent,order,text,url)
+	local b=create("TextButton",{LayoutOrder=order,Size=UDim2.new(1,0,0,40),Text=text,Font=Enum.Font.FredokaOne,TextSize=13,TextColor3=INK,BackgroundColor3=CARD,BackgroundTransparency=0.25,BorderSizePixel=0,Parent=parent},{corner(),stroke(LINE,1.5)})
+	local used=false
+	b.MouseButton1Click:Connect(function()
+		if used then return end
+		used=true
+		b.Text="carregando..."
+		task.spawn(function()
+			local ok,err=pcall(function() loadstring(game:HttpGet(url))() end)
+			b.Text=ok and "✓ "..text or "não carregou (veja o F9)"
+			if not ok then used=false warn("[Angell] "..text..": "..tostring(err)) end
+		end)
+	end)
+end
+local page=create("Frame",{Size=UDim2.new(1,0,0,240),Position=UDim2.fromOffset(0,146),BackgroundTransparency=1,Visible=false,Parent=mainFrame})
+local holder=create("Frame",{Size=UDim2.new(1,-30,1,-16),Position=UDim2.fromOffset(15,8),BackgroundTransparency=1,Parent=page},{create("UIListLayout",{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})})
+registerTab("Emote","EMOTE",page)
+loader(holder,1,"ABRIR EMOTES","https://raw.githubusercontent.com/7yd7/Hub/refs/heads/Branch/GUIS/Emotes.lua")
+label({LayoutOrder=2,Size=UDim2.new(1,0,0,60),Text="script de 7yd7 • só avatar R15\nno PC, abre com a tecla ponto (.)",TextSize=12,TextColor3=INK_SOFT,TextWrapped=true,Parent=holder})
 end)()
 
 local adjustPage=create("Frame",{Size=UDim2.new(1,0,0,240),Position=UDim2.fromOffset(0,146),BackgroundTransparency=1,Visible=false,Parent=mainFrame})
@@ -3383,7 +3537,7 @@ label({Size=UDim2.new(1,0,0,18),Position=UDim2.new(0,0,1,-26),Text="✦ made by 
 
 -- botão flutuante: redondinho, pastel, com estrela; dá pra arrastar
 -- arraste pra onde quiser (a posição fica salva)
-local topCfg={Size=SESSION.Mobile and 46 or 56,X=14,Y=130,Op=100,Float=true,Theme="Pastel",Mira=miraApi.State} -- Op = opacidade em %; tudo isso (e o tema) dá pra mudar na aba ADJUST
+local topCfg={Size=SESSION.Mobile and 46 or 56,X=14,Y=130,Op=100,Float=true,Theme="Pastel"} -- Op = opacidade em %; tudo isso (e o tema) dá pra mudar na aba ADJUST
 pcall(function()
 	if isfile and readfile and isfile("Angell_ajustes.json") then
 		local data=game:GetService("HttpService"):JSONDecode(readfile("Angell_ajustes.json"))
@@ -3655,7 +3809,6 @@ local function buildAdjustTab()
 				botao={Size=topCfg.Size,X=topCfg.X,Y=topCfg.Y,Op=topCfg.Op},
 				hub=N4T and listOn(N4T.states) or {},
 				alt=listOn(altOn),
-				mira={Key=miraApi.State.Key,Size=miraApi.State.Size},
 			})
 		end
 		local function copyText(text)
@@ -3688,10 +3841,6 @@ local function buildAdjustTab()
 				applyTopBtn()
 			end
 			scheduleSave()
-			if type(config.mira)=="table" then
-				if type(config.mira.Size)=="number" then miraApi.SetSize(config.mira.Size) end
-				if type(config.mira.Key)=="string" then miraApi.Select(config.mira.Key) end
-			end
 			if N4T and type(config.hub)=="table" then
 				local want={}
 				for _,name in ipairs(config.hub) do want[name]=true end
@@ -3816,6 +3965,7 @@ boot.Step(0.82)
 if not SESSION.Alive then return end
 SESSION.Cleanup=function()
 if SESSION.RestoreCursor then SESSION.RestoreCursor() end
+if SESSION.StopExtras then SESSION.StopExtras() end
 if N4T then pcall(N4T.shutdown) end
 CURRENT_STYLE="Normal"
 CURRENT_BOMB="Normal"
@@ -3823,7 +3973,6 @@ onBombChanged=nil
 restoreBombs()
 onAltChanged=nil
 for key in pairs(altOn) do altOn[key]=false end
-pcall(altHandlers.Mira,false)
 pcall(altHandlers.Mochila,false)
 pcall(altHandlers.Slot1,false)
 pcall(altHandlers.ESP,false)
